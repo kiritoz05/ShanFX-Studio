@@ -1,0 +1,57 @@
+
+name: Compilar ShanFX Studio
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extraer proyecto
+        run: unzip -o ShanFX-Studio-v0.1.0-proyecto.zip
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Preparar Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Compilar motor Alpha
+        run: |
+          cd ShanFX-Studio
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          bash scripts/build-media.sh
+
+      - name: Generar APK
+        run: |
+          cd ShanFX-Studio
+          gradle --no-daemon assembleDebug
+          mkdir -p entrega
+          cp app/build/outputs/apk/debug/app-debug.apk entrega/ShanFX-Studio.apk
+          sha256sum entrega/*.apk > entrega/SHA256.txt
+          tar czf entrega/FFmpeg-fuentes.tar.gz media-source scripts/build-media.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ShanFX-Studio-APK
+          path: ShanFX-Studio/entrega/
+          if-no-files-found: error
+          
