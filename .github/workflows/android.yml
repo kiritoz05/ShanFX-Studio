@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Extraer proyecto
-        run: unzip -o ShanFX-Studio-v1.1.0-proyecto.zip
+        run: unzip -o "$(printf '%s\n' ShanFX-Studio-v*-proyecto.zip | sort -V | tail -n 1)"
 
       - uses: actions/setup-java@v4
         with:
