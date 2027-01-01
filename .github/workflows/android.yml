@@ -34,16 +34,17 @@ jobs:
           cd ShanFX-Studio
           echo "NDK: $ANDROID_NDK_HOME"
           bash scripts/build-media.sh
-
+          
       - name: Generar APK
         run: |
           cd ShanFX-Studio
+          sed -i '/^package /a import java.lang.Process;' app/src/main/java/com/shankzg/shanfx/MainActivity.java
           gradle --no-daemon assembleDebug
           mkdir -p entrega
           cp app/build/outputs/apk/debug/app-debug.apk entrega/ShanFX-Studio.apk
           sha256sum entrega/*.apk > entrega/SHA256.txt
           tar czf entrega/FFmpeg-fuentes.tar.gz media-source scripts/build-media.sh
-
+          
       - uses: actions/upload-artifact@v4
         with:
           name: ShanFX-Studio-APK
