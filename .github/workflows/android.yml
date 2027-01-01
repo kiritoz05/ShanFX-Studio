@@ -6,7 +6,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Extraer proyecto
-        run: unzip -o ShanFX-Studio-v0.3.0-proyecto.zip
+        run: unzip -o ShanFX-Studio-v0.3.1-proyecto.zip
 
       - uses: actions/setup-java@v4
         with:
@@ -85,8 +85,13 @@ jobs:
           sha256sum entrega/*.apk > entrega/SHA256.txt
           tar czf entrega/FFmpeg-fuentes.tar.gz media-source scripts/build-media.sh
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ShanFX-Studio-APK
-          path: ShanFX-Studio/entrega/
-          if-no-files-found: error
+            - uses: actions/upload-artifact@v4
+                with:
+                    name: ShanFX-Studio-APK
+                    path: ShanFX-Studio/entrega/
+                    if-no-files-found: error
+
+            - name: Publicar actualización
+                 env:
+                    GH_TOKEN: ${{ github.token }}
+                 run: bash ShanFX-Studio/scripts/publish-release.sh
