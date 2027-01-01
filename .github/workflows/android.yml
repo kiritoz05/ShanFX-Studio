@@ -1,4 +1,3 @@
-
 name: Compilar ShanFX Studio
 
 on:
@@ -19,7 +18,7 @@ jobs:
 
       - name: Extraer proyecto
         run: unzip -o ShanFX-Studio-v0.2.0-proyecto.zip
-        
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -32,22 +31,62 @@ jobs:
       - name: Compilar motor Alpha
         run: |
           cd ShanFX-Studio
-          echo "NDK: $ANDROID_NDK_HOME"
           bash scripts/build-media.sh
-          
-      - name: Generar APK
+
+      - name: Generar APK con firma permanente
+        env:
+          SHANFX_SIGNING: ${{ secrets.SHANFX_SIGNING }}
         run: |
+          set -euo pipefail
           cd ShanFX-Studio
-          sed -i '/^package /a import java.lang.Process;' app/src/main/java/com/shankzg/shanfx/MainActivity.java
-          gradle --no-daemon assembleDebug
+
+          python3 - <<'PY'
+          import os, json, base64, tempfile, subprocess
+          from pathlib import Path
+
+          secret = json.loads(os.environ.pop("SHANFX_SIGNING"))
+          password = secret["password"]
+          print("::add-mask::" + password, flush=True)
+
+          with tempfile.TemporaryDirectory() as folder:
+              key = Path(folder) / "shanfx.p12"
+              key.write_bytes(base64.b64decode(secret["keystore_base64"], validate=True))
+              key.chmod(0o600)
+
+              env = dict(os.environ)
+              env.update({
+                  "SHANFX_KEYSTORE_FILE": str(key),
+                  "SHANFX_KEYSTORE_PASSWORD": password,
+                  "SHANFX_KEY_ALIAS": secret["alias"],
+                  "SHANFX_KEY_PASSWORD": password
+              })
+
+              gradle = Path("app/build.gradle")
+              source = gradle.read_text()
+              source = source.replace(
+                  "persistent {",
+                  "persistent {\n    storeType 'PKCS12'"
+              )
+              gradle.write_text(source)
+
+              subprocess.run(
+                  ["gradle", "--no-daemon", "assembleDebug"],
+                  env=env, check=True
+              )
+          PY
+
           mkdir -p entrega
           cp app/build/outputs/apk/debug/app-debug.apk entrega/ShanFX-Studio.apk
+
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs entrega/ShanFX-Studio.apk | tee entrega/Firma.txt
+
+          grep -qi "92d3bdcb826a1b552b0ecdc8c12a6988c46f19785822af3c097785cacbd90320" entrega/Firma.txt
+
           sha256sum entrega/*.apk > entrega/SHA256.txt
           tar czf entrega/FFmpeg-fuentes.tar.gz media-source scripts/build-media.sh
-          
+
       - uses: actions/upload-artifact@v4
         with:
           name: ShanFX-Studio-APK
           path: ShanFX-Studio/entrega/
           if-no-files-found: error
-          
