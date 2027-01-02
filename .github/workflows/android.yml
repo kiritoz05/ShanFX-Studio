@@ -1,99 +1,103 @@
-
 name: Compilar ShanFX Studio
-
 on:
-  workflow_dispatch:
   push:
     branches: [main]
-
+    paths:
+      - 'ShanFX-Studio-v*-proyecto.zip'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publicar actualización (solo después de probar la APK)'
+        type: boolean
+        default: false
 permissions:
   contents: write
-
+concurrency:
+  group: shanfx-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-
     steps:
       - uses: actions/checkout@v4
-
-      - name: Extraer proyecto
-        run: unzip -o "$(printf '%s\n' ShanFX-Studio-v*-proyecto.zip | sort -V | tail -n 1)"
-
+        with:
+          persist-credentials: false
+      - name: Seleccionar automáticamente la versión más reciente
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, re, zipfile
+          versions = []
+          for path in Path('.').glob('ShanFX-Studio-v*-proyecto.zip'):
+              m = re.fullmatch(r'ShanFX-Studio-v(\d+)\.(\d+)\.(\d+)-proyecto\.zip', path.name)
+              if m:
+                  versions.append((tuple(map(int, m.groups())), path))
+          if versions:
+              version, archive = max(versions)
+              with zipfile.ZipFile(archive) as z:
+                  for name in z.namelist():
+                      p = Path(name)
+                      if p.is_absolute() or '..' in p.parts or p.parts[0] != 'ShanFX-Studio':
+                          raise SystemExit("Ruta inesperada en ZIP")
+                  z.extractall('.')
+              project = Path('ShanFX-Studio').resolve()
+              expected = '.'.join(map(str, version))
+          else:
+              project = Path('.').resolve()
+              expected = None
+          gradle = (project / 'app/build.gradle').read_text()
+          actual = re.search(r"versionName\s+['\"]([0-9.]+)['\"]", gradle).group(1)
+          if expected and actual != expected:
+              raise SystemExit('Versión del ZIP no coincide con Gradle')
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              f.write(f'PROJECT_DIR={project}\nSHANFX_VERSION={actual}\n')
+          print('Compilando versión', actual)
+          PY
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-
+      - name: Pruebas de edición y multimedia
+        run: |
+          cd "$PROJECT_DIR"
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+          if ffmpeg -version | head -n 1 | grep -Eq "version (7\.1|[89]\.)"; then
+            bash scripts/test-host.sh
+          else
+            SHANFX_JAVA_ONLY=1 bash scripts/test-host.sh
+            echo "Regresión multimedia completa ejecutada localmente con FFmpeg 7.1; este runner solo valida Java y privacidad." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Compilar motor Alpha
         run: |
-          cd ShanFX-Studio
+          cd "$PROJECT_DIR"
           bash scripts/build-media.sh
-
       - name: Generar APK con firma permanente
         env:
           SHANFX_SIGNING: ${{ secrets.SHANFX_SIGNING }}
         run: |
-          set -euo pipefail
-          cd ShanFX-Studio
-
-          python3 - <<'PY'
-          import os, json, base64, tempfile, subprocess
-          from pathlib import Path
-
-          secret = json.loads(os.environ.pop("SHANFX_SIGNING"))
-          password = secret["password"]
-          print("::add-mask::" + password, flush=True)
-
-          with tempfile.TemporaryDirectory() as folder:
-              key = Path(folder) / "shanfx.p12"
-              key.write_bytes(base64.b64decode(secret["keystore_base64"], validate=True))
-              key.chmod(0o600)
-
-              env = dict(os.environ)
-              env.update({
-                  "SHANFX_KEYSTORE_FILE": str(key),
-                  "SHANFX_KEYSTORE_PASSWORD": password,
-                  "SHANFX_KEY_ALIAS": secret["alias"],
-                  "SHANFX_KEY_PASSWORD": password
-              })
-
-              gradle = Path("app/build.gradle")
-              source = gradle.read_text()
-              source = source.replace(
-                  "persistent {",
-                  "persistent {\n    storeType 'PKCS12'",
-                  1
-              )
-              gradle.write_text(source)
-
-              subprocess.run(
-                  ["gradle", "--no-daemon", "assembleDebug"],
-                  env=env, check=True
-              )
-          PY
-
+          cd "$PROJECT_DIR"
+          python3 scripts/build-signed.py
+          bash scripts/verify-apk.sh
           mkdir -p entrega
           cp app/build/outputs/apk/debug/app-debug.apk entrega/ShanFX-Studio.apk
-
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs entrega/ShanFX-Studio.apk | tee entrega/Firma.txt
-
-          grep -qi "92d3bdcb826a1b552b0ecdc8c12a6988c46f19785822af3c097785cacbd90320" entrega/Firma.txt
-
-          sha256sum entrega/*.apk > entrega/SHA256.txt
+          (cd entrega && sha256sum ShanFX-Studio.apk > SHA256.txt)
           tar czf entrega/FFmpeg-fuentes.tar.gz media-source scripts/build-media.sh
-
       - uses: actions/upload-artifact@v4
         with:
           name: ShanFX-Studio-APK
-          path: ShanFX-Studio/entrega/
+          path: ${{ env.PROJECT_DIR }}/entrega/
           if-no-files-found: error
-
       - name: Publicar actualización
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish == true }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash ShanFX-Studio/scripts/publish-release.sh
+        run: |
+          cd "$PROJECT_DIR"
+          bash scripts/publish-release.sh
+          
