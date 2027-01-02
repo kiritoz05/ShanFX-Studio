@@ -4,10 +4,11 @@ on:
     branches: [main]
     paths:
       - 'ShanFX-Studio-v*-proyecto.zip'
+      - '.github/workflows/android.yml'
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publicar actualización (solo después de probar la APK)'
+        description: 'Publicar actualización en ejecución manual'
         type: boolean
         default: false
 permissions:
@@ -94,7 +95,7 @@ jobs:
           path: ${{ env.PROJECT_DIR }}/entrega/
           if-no-files-found: error
       - name: Publicar actualización
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish == true }}
+        if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish == true) }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
